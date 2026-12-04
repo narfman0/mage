@@ -6,6 +6,16 @@ import mage.abilities.ActivatedAbility;
 import mage.abilities.SpellAbility;
 import mage.abilities.StaticAbility;
 import mage.abilities.common.PassAbility;
+import mage.abilities.costs.Cost;
+import mage.abilities.costs.SacrificeCost;
+import mage.abilities.costs.common.DiscardHandCost;
+import mage.abilities.costs.common.DiscardSourceCost;
+import mage.abilities.costs.common.DiscardTargetCost;
+import mage.abilities.costs.common.DiscardXTargetCost;
+import mage.abilities.costs.common.ExileFromHandCost;
+import mage.abilities.costs.common.ExileHandCost;
+import mage.abilities.costs.common.PayLifeCost;
+import mage.abilities.costs.common.PayVariableLifeCost;
 import mage.abilities.effects.Effect;
 import mage.abilities.effects.SearchEffect;
 import mage.abilities.keyword.*;
@@ -532,6 +542,7 @@ public class ComputerPlayer6 extends ComputerPlayer {
         node.setGameValue(game.getState().getValue(true).hashCode());
         SimulatedPlayer2 currentPlayer = (SimulatedPlayer2) game.getPlayer(game.getPlayerList().get());
         SimulationNode2 bestNode = null;
+        boolean bestPaysAResource = false; // the root's best so far gave up a card, a permanent or life (paysAResource)
         List<Ability> allActions = currentPlayer.simulatePriority(game);
         optimize(game, allActions);
         int startedScore = GameStateEvaluator2.evaluate(this.getId(), node.getGame()).getTotalScore();
@@ -694,11 +705,24 @@ public class ComputerPlayer6 extends ComputerPlayer {
                             && action instanceof PassAbility) {
                         finalScore = finalScore - PASSIVITY_PENALTY; // passivity penalty
                     }
+                    // The passivity penalty nudges the CPU to act rather than wait; it must not
+                    // buy an activation whose cost is a real resource. Paying one carries the
+                    // same penalty as passing and never wins a tie, so it is chosen only when
+                    // what it buys is worth more than what it costs: Prognostic Sphinx's
+                    // "discard a card: hexproof" with nothing aimed at it scored a card (5)
+                    // for hexproof (4) and won against the penalised pass, then tied with it
+                    // once hexproof was there, and the coin flips emptied the hand.
+                    boolean paysAResource = depth == maxDepth && paysAResource(action);
+                    if (paysAResource) {
+                        finalScore = finalScore - PASSIVITY_PENALTY;
+                    }
                     if (finalScore > alpha
                             || (depth == maxDepth
                             && finalScore == alpha
-                            && RandomUtil.nextBoolean())) { // Adding random for equal value to get change sometimes
+                            && !paysAResource
+                            && (bestPaysAResource || RandomUtil.nextBoolean()))) { // Adding random for equal value to get change sometimes
                         alpha = finalScore;
+                        bestPaysAResource = paysAResource;
                         bestNode = newNode;
                         bestNode.setScore(finalScore);
                         if (!newNode.getChildren().isEmpty()) {
@@ -1202,6 +1226,34 @@ public class ComputerPlayer6 extends ComputerPlayer {
             sim.getState().getPlayers().put(oldPlayer.getId(), simPlayer);
         }
         return sim;
+    }
+
+    /**
+     * An activated ability (not a spell, not a mana ability) one of whose costs gives
+     * up something the evaluator counts: a card from hand, a permanent, or life.
+     * Cycling's discard is its own cost class and not one of these: it draws a card.
+     */
+    protected static boolean paysAResource(Ability action) {
+        if (!(action instanceof ActivatedAbility)
+                || action instanceof PassAbility
+                || action instanceof SpellAbility
+                || action.isManaAbility()) {
+            return false;
+        }
+        for (Cost cost : action.getCosts()) {
+            if (cost instanceof DiscardTargetCost
+                    || cost instanceof DiscardXTargetCost
+                    || cost instanceof DiscardHandCost
+                    || cost instanceof DiscardSourceCost
+                    || cost instanceof SacrificeCost
+                    || cost instanceof PayLifeCost
+                    || cost instanceof PayVariableLifeCost
+                    || cost instanceof ExileFromHandCost
+                    || cost instanceof ExileHandCost) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The score of an action that changed nothing: never chosen, skipped by the search (isNoOp). */
