@@ -110,7 +110,7 @@ public final class Fmt {
                 continue;
             }
             if (!inHints) {
-                rules.add(rules(s));
+                rules.add(rules(roomMarks(s, hints)));
                 continue;
             }
             for (String line : BR.split(s)) {
@@ -136,6 +136,67 @@ public final class Fmt {
             }
         }
         return new Split(rules, hints);
+    }
+
+    private static final String ROOM_CURRENT = "ICON_DUNGEON_ROOM_CURRENT";
+    private static final String ROOM_NEXT = "ICON_DUNGEON_ROOM_NEXT";
+    private static final String ROOM_DASH = " &mdash; ";
+
+    /**
+     * A dungeon marks its rooms inside its rules, not after a
+     * {@code <hintstart/>} line (Dungeon.getRules): the room you are in and
+     * each room you can go to next start with an icon name, so "ICON_DUNGEON_
+     * ROOM_NEXTForge &mdash; When you enter this room, …" reached the board as
+     * rule text and no {@code room_current} hint was ever made (fullpod issue
+     * #101). The marker comes off the rule and the room's name becomes a
+     * {@code room_current} / {@code room_next} hint.
+     */
+    private static String roomMarks(String rule, List<Map<String, Object>> hints) {
+        String kind = null;
+        if (rule.startsWith(ROOM_CURRENT)) {
+            kind = "room_current";
+            rule = rule.substring(ROOM_CURRENT.length());
+        } else if (rule.startsWith(ROOM_NEXT)) {
+            kind = "room_next";
+            rule = rule.substring(ROOM_NEXT.length());
+        } else {
+            return rule;
+        }
+        Map<String, Object> hint = new LinkedHashMap<>();
+        hint.put("text", roomName(rule));
+        hint.put("kind", kind);
+        hints.add(hint);
+        return rule;
+    }
+
+    /** "Forge &mdash; When you enter this room, …" -> "Forge". */
+    public static String roomName(String roomRule) {
+        int dash = roomRule.indexOf(ROOM_DASH);
+        return stripHtml(dash < 0 ? roomRule : roomRule.substring(0, dash)).trim();
+    }
+
+    /**
+     * A dungeon's room by name, as one line of plain text — "Forge — When
+     * you enter this room, put two +1/+1 counters on target creature. (Leads
+     * to Trap! or Arena)" — from the dungeon's rules, markers off. Null when
+     * no room has that name.
+     */
+    public static String roomText(List<String> dungeonRules, String name) {
+        if (dungeonRules == null || name == null) {
+            return null;
+        }
+        for (String rule : dungeonRules) {
+            String r = rule == null ? "" : rule;
+            for (String mark : new String[]{ROOM_CURRENT, ROOM_NEXT}) {
+                if (r.startsWith(mark)) {
+                    r = r.substring(mark.length());
+                }
+            }
+            if (r.contains(ROOM_DASH) && roomName(r).equals(name)) {
+                return stripHtml(r.replace(ROOM_DASH, " — ")).trim();
+            }
+        }
+        return null;
     }
 
     /** "1. Add {G}" -> "Add {G}" for the Nth entry of an ability picker. */
