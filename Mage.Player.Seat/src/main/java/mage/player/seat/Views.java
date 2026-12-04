@@ -566,8 +566,10 @@ public final class Views {
             if (!battlefield.isEmpty()) {
                 info.put("battlefield", battlefield);
             }
-            // A card castable from the graveyard or exile is lit there like a hand card.
-            var playableNow = isMe ? gameView.getCanPlayObjects() : null;
+            // A card castable from the graveyard or exile is lit there like a
+            // hand card — in any seat's: a card Arvinox or Gonti took sits in
+            // its owner's exile, and the plays are this seat's (fullpod #102).
+            var playableNow = gameView.getCanPlayObjects();
             List<Map<String, Object>> graveyard = zoneCards(player.getGraveyard(), playableNow);
             if (!graveyard.isEmpty()) {
                 info.put("graveyard", graveyard);
