@@ -545,6 +545,9 @@ public class ComputerPlayer6 extends ComputerPlayer {
         boolean bestPaysAResource = false; // the root's best so far gave up a card, a permanent or life (paysAResource)
         List<Ability> allActions = currentPlayer.simulatePriority(game);
         optimize(game, allActions);
+        if (depth == maxDepth) {
+            scorePassFirst(allActions);
+        }
         int startedScore = GameStateEvaluator2.evaluate(this.getId(), node.getGame()).getTotalScore();
         if (logger.isInfoEnabled()
                 && !allActions.isEmpty()
@@ -1254,6 +1257,33 @@ public class ComputerPlayer6 extends ComputerPlayer {
             }
         }
         return false;
+    }
+
+    /**
+     * The root's pass goes first. The root's loop stops when the search passes maxNodes
+     * or the think times out, and keeps the best action scored so far; with the pass
+     * sorted last, a big board stopped it after the first action, which was then played
+     * however it scored. Spellskite paying 2 life to "retarget" the CPU's own untargeted
+     * trigger was the first action, unscored against the pass, at every priority -- 27
+     * life to 3 (fullpod #104). Scored first, the pass is what every action has to beat.
+     * With an empty stack the pass is a leaf and costs one node.
+     */
+    protected static void scorePassFirst(List<Ability> allActions) {
+        for (int i = 0; i < allActions.size(); i++) {
+            if (allActions.get(i) instanceof PassAbility) {
+                allActions.add(0, allActions.remove(i));
+                return;
+            }
+        }
+    }
+
+    /**
+     * Search budget in nodes for one think. Tests only: a small budget stands in for a
+     * big board, which reaches the real one (MAX_SIMULATED_NODES_PER_CALC) in the first
+     * action's subtree.
+     */
+    public void setMaxNodes(int maxNodes) {
+        this.maxNodes = maxNodes;
     }
 
     /** The score of an action that changed nothing: never chosen, skipped by the search (isNoOp). */
