@@ -4,6 +4,7 @@ import mage.MageObject;
 import mage.abilities.Ability;
 import mage.cards.Card;
 import mage.choices.Choice;
+import mage.constants.AsThoughEffectType;
 import mage.constants.ManaType;
 import mage.constants.Zone;
 import mage.game.Game;
@@ -12,6 +13,7 @@ import mage.game.events.PlayerQueryEvent;
 import mage.game.permanent.Permanent;
 import mage.players.PlayableObjectStats;
 import mage.players.PlayableObjectsList;
+import mage.util.CardUtil;
 import mage.util.MultiAmountMessage;
 import mage.view.CardView;
 import mage.view.CardsView;
@@ -69,7 +71,43 @@ public final class DecisionRenderer {
     public GameView viewFor(Game game, SeatPlayer player) {
         GameView view = new GameView(game.getState(), game, player.getId(), null);
         view.setCanPlayObjects(player.getPlayableObjects(game, Zone.ALL));
+        showLooks(view, game, player.getId());
         return view;
+    }
+
+    /**
+     * Face-down cards in exile this seat may look at but does not own
+     * (Arvinox, Gonti, Thief of Sanity: "you may look at it for as long as it
+     * remains exiled"), built as shown: the engine's views name a face-down
+     * card only for its owner ({@code CardUtil.canShowAsControlled}), and
+     * the look is a continuous permission ({@code LOOK_AT_FACE_DOWN}) the
+     * desktop client asks about when the card is clicked
+     * ({@code Player.lookAtFaceDownCard}). The seat asks it here, so the
+     * board names the card ("Face Down: Grizzly Bears", fullpod #102) and so
+     * does a cast option, which finds its name in this view.
+     */
+    static void showLooks(GameView view, Game game, UUID me) {
+        for (PlayerView p : view.getPlayers()) {
+            showLooks(p.getExile(), game, me);
+        }
+        for (mage.view.ExileView zone : view.getExile()) {
+            showLooks(zone, game, me);
+        }
+    }
+
+    private static void showLooks(Map<UUID, CardView> zone, Game game, UUID me) {
+        if (zone == null) {
+            return;
+        }
+        for (Map.Entry<UUID, CardView> e : zone.entrySet()) {
+            Card card = game.getCard(e.getKey());
+            if (card == null || !e.getValue().isFaceDown() || CardUtil.canShowAsControlled(card, me)) {
+                continue;
+            }
+            if (!game.getContinuousEffects().asThough(card.getId(), AsThoughEffectType.LOOK_AT_FACE_DOWN, null, me, game).isEmpty()) {
+                e.setValue(new CardView(card, game, true));
+            }
+        }
     }
 
     /** Context, board, stack and combat: the part of every result that isn't the question. */
