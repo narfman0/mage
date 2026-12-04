@@ -51,6 +51,28 @@ public class FmtTest {
         Assert.assertNull(Fmt.splitRules(null).rules());
     }
 
+    /** A dungeon marks its rooms inside its rules: the marker comes off, the room's name is a hint (fullpod issue #101). */
+    @Test
+    public void dungeonRoomMarksAreHints() {
+        List<String> raw = List.of(
+                "<i>(Currently in Secret Entrance)</i>",
+                "ICON_DUNGEON_ROOM_CURRENTSecret Entrance &mdash; When you enter this room, scry 1. <i>(Leads to Forge or Lost Well)</i>",
+                "ICON_DUNGEON_ROOM_NEXTForge &mdash; When you enter this room, put two +1/+1 counters on target creature. <i>(Leads to Trap! or Arena)</i>",
+                "Trap! &mdash; When you enter this room, target player loses 5 life.");
+        Fmt.Split split = Fmt.splitRules(raw);
+        Assert.assertEquals(List.of(
+                "<i>(Currently in Secret Entrance)</i>",
+                "Secret Entrance &mdash; When you enter this room, scry 1. <i>(Leads to Forge or Lost Well)</i>",
+                "Forge &mdash; When you enter this room, put two +1/+1 counters on target creature. <i>(Leads to Trap! or Arena)</i>",
+                "Trap! &mdash; When you enter this room, target player loses 5 life."), split.rules());
+        Assert.assertEquals(List.of(
+                java.util.Map.of("text", "Secret Entrance", "kind", "room_current"),
+                java.util.Map.of("text", "Forge", "kind", "room_next")), split.hints());
+        Assert.assertEquals("Forge — When you enter this room, put two +1/+1 counters on target creature. (Leads to Trap! or Arena)", Fmt.roomText(raw, "Forge"));
+        Assert.assertEquals("Trap! — When you enter this room, target player loses 5 life.", Fmt.roomText(raw, "Trap!"));
+        Assert.assertNull(Fmt.roomText(raw, "Yes"));
+    }
+
     @Test
     public void promptsAreFlattened() {
         Assert.assertEquals("Channel &mdash; {1}{G}, Discard this card: Destroy target artifact, enchantment, or nonbasic land an opponent controls.", Fmt.stripHtml(CHANNEL));

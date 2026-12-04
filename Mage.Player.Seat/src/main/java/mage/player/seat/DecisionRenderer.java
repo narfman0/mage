@@ -7,6 +7,7 @@ import mage.choices.Choice;
 import mage.constants.ManaType;
 import mage.constants.Zone;
 import mage.game.Game;
+import mage.game.command.Dungeon;
 import mage.game.events.PlayerQueryEvent;
 import mage.game.permanent.Permanent;
 import mage.players.PlayableObjectStats;
@@ -147,7 +148,7 @@ public final class DecisionRenderer {
                 : Map.of();
         r.putAll(situation(game, player, view, unlit));
         List<Object> backing = switch (e.getQueryType()) {
-            case ASK -> ask(r, e, view, game);
+            case ASK -> ask(r, e, view, game, player.getId());
             case SELECT -> select(r, e, game, view, player, offerManaSources);
             case PICK_TARGET -> target(r, e, game, view, player.getId());
             case PICK_ABILITY -> pickAbility(r, e, game, view, player.getId());
@@ -168,7 +169,7 @@ public final class DecisionRenderer {
         return new Decision(seq, e, r, backing);
     }
 
-    private List<Object> ask(Map<String, Object> r, PlayerQueryEvent e, GameView view, Game game) {
+    private List<Object> ask(Map<String, Object> r, PlayerQueryEvent e, GameView view, Game game, UUID me) {
         r.put("action_type", "GAME_ASK");
         r.put("response_type", "boolean");
         Map<String, Serializable> options = e.getOptions();
@@ -196,6 +197,7 @@ public final class DecisionRenderer {
             }
         }
         source(r, e, game);
+        dungeonRoom(r, game, me);
         String msg = e.getMessage();
         if (msg != null && msg.toLowerCase().contains("mulligan") && view.getMyHand() != null && !view.getMyHand().isEmpty()) {
             List<CardView> hand = new ArrayList<>(view.getMyHand().values());
@@ -626,6 +628,46 @@ public final class DecisionRenderer {
         chosenSoFar(r, e);
         source(r, e, game);
         return backing;
+    }
+
+    private static final String ROOM_QUESTION = "Choose which room to go to in";
+
+    /**
+     * Venture's fork in a dungeon (DungeonRoom.chooseNextRoom) is a two-way
+     * chooseUse: "Choose which room to go to in", the dungeon as the second
+     * line ("dungeon: Undercity [3fa]", a name with no object by it), and the
+     * two room names as the buttons. The player got two bare names and a
+     * sentence that stops at "in", with nothing pointing at the dungeon's
+     * tile (fullpod issue #101). When the two buttons are the names of rooms
+     * of this seat's dungeon, the question names the dungeon, {@code source}
+     * is the dungeon with its command-zone id, and each button carries its
+     * room's text as {@code yes_detail} / {@code no_detail} ("Forge — When
+     * you enter this room, put two +1/+1 counters on target creature.
+     * (Leads to Trap! or Arena)").
+     */
+    private void dungeonRoom(Map<String, Object> r, Game game, UUID me) {
+        Object yes = r.get("yes_text");
+        Object no = r.get("no_text");
+        Dungeon dungeon = game.getPlayerDungeon(me);
+        if (yes == null || no == null || dungeon == null) {
+            return;
+        }
+        List<String> rules = dungeon.getRules();
+        String yesRoom = Fmt.roomText(rules, yes.toString());
+        String noRoom = Fmt.roomText(rules, no.toString());
+        if (yesRoom == null || noRoom == null) {
+            return;
+        }
+        r.put("yes_detail", yesRoom);
+        r.put("no_detail", noRoom);
+        Object msg = r.get("message");
+        if (msg != null && msg.toString().contains(ROOM_QUESTION)) {
+            r.put("message", msg.toString().replace(ROOM_QUESTION, "Choose which room of " + dungeon.getName() + " to go to"));
+        }
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("name", dungeon.getName());
+        source.put("id", views.shortId(dungeon.getId()));
+        r.put("source", source);
     }
 
     private static final Pattern LOG_REF = Pattern.compile("\\[([0-9a-f]{3})\\]");
