@@ -2,6 +2,8 @@ package mage.player.ai;
 
 import mage.*;
 import mage.abilities.*;
+import mage.abilities.costs.Cost;
+import mage.abilities.costs.common.PayVariableLifeCost;
 import mage.abilities.costs.mana.*;
 import mage.abilities.mana.ActivatedManaAbilityImpl;
 import mage.abilities.mana.ManaOptions;
@@ -232,6 +234,12 @@ public class ComputerPlayer extends PlayerImpl {
         int realMax = max;
         if (max == Integer.MAX_VALUE) {
             realMax = Math.max(realMin, 10); // AI don't need huge values for X, cause can't use infinite combos
+        }
+
+        // "pay X life" with no card hint: never more than half its life, so the draw can't pay it down to nothing
+        if (!isManaPay && source != null && source.getCosts().getVariableCosts().stream()
+                .anyMatch(cost -> cost instanceof PayVariableLifeCost && !((Cost) cost).isPaid())) {
+            realMax = Math.max(realMin, Math.min(realMax, getLife() / 2));
         }
 
         int xValue;
