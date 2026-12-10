@@ -3,6 +3,8 @@ package mage.abilities.mana;
 import mage.Mana;
 import mage.abilities.ActivatedAbilityImpl;
 import mage.abilities.costs.Cost;
+import mage.abilities.costs.common.PayLifeCost;
+import mage.abilities.costs.common.TapSourceCost;
 import mage.abilities.effects.Effect;
 import mage.abilities.effects.mana.ManaEffect;
 import mage.constants.*;
@@ -51,10 +53,32 @@ public abstract class ActivatedManaAbilityImpl extends ActivatedAbilityImpl impl
                 case NORMAL:
                     break;
                 case AFTER:
-                    return ActivationStatus.getFalse();
+                    if (!onlyTapsOrPaysLife()) {
+                        return ActivationStatus.getFalse();
+                    }
+                    break;
             }
         }
         return super.canActivate(playerId, game);
+    }
+
+    /**
+     * Mana abilities come before the cost is paid (CR 601.2g), and convoke or improvise pay part of it (601.2h). An
+     * ability whose only costs are tapping its own untapped source and paying life could have been activated first
+     * with the same result, so it may still pay after the special payment: a person who convoked first still taps
+     * their lands. One with any other cost (a sacrifice, another permanent tapped, mana) could use what the special
+     * payment just used, an Eldrazi Scion tapped for convoke then sacrificed for {C}, so it may not.
+     */
+    private boolean onlyTapsOrPaysLife() {
+        if (!getManaCostsToPay().isEmpty()) {
+            return false;
+        }
+        for (Cost cost : getCosts()) {
+            if (!(cost instanceof TapSourceCost) && !(cost instanceof PayLifeCost)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

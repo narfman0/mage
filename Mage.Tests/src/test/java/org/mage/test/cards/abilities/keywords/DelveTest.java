@@ -39,6 +39,34 @@ public class DelveTest extends CardTestPlayerBaseWithAIHelps {
     }
 
     @Test
+    public void test_PlayDelve_Manual_DelveBeforeLands() {
+        // fullpod #106: costs are paid in any order (CR 601.2h), so lands still pay after a delve
+        // {4}{B} instant, Delve
+        // Destroy target creature.
+        addCard(Zone.HAND, playerA, "Murderous Cut", 1);
+        addCard(Zone.BATTLEFIELD, playerA, "Swamp", 4);
+        addCard(Zone.GRAVEYARD, playerA, "Balduvian Bears", 2); // delve pay
+        addCard(Zone.BATTLEFIELD, playerB, "Grizzly Bears", 1);
+
+        disableManaAutoPayment(playerA);
+        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Murderous Cut", "Grizzly Bears");
+        setChoice(playerA, "Exile up to");
+        setChoice(playerA, "Balduvian Bears", 2); // pay 1-2 as delve
+        for (int i = 0; i < 3; i++) {
+            setChoice(playerA, "{T}: Add {B}"); // a Swamp after the delve
+            setChoice(playerA, "Black"); // spend it
+        }
+
+        setStrictChooseMode(true);
+        setStopAt(1, PhaseStep.END_TURN);
+        execute();
+
+        assertGraveyardCount(playerB, "Grizzly Bears", 1);
+        assertExileCount(playerA, "Balduvian Bears", 2);
+        assertTappedCount("Swamp", true, 3);
+    }
+
+    @Test
     public void test_PlayDelve_AI_AutoPay() {
         // {4}{U}{U} creature
         // Delve (Each card you exile from your graveyard while casting this spell pays for {1}.)

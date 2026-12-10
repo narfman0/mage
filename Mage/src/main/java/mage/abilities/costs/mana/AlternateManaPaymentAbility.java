@@ -46,4 +46,13 @@ public interface AlternateManaPaymentAbility {
      * @return
      */
     ActivationManaAbilityStep useOnActivationManaAbilityStep();
+
+    /**
+     * Whether, once used on a spell, it leaves only the mana abilities that just tap their source (or pay life) able
+     * to pay for it (see {@link mage.abilities.mana.ActivatedManaAbilityImpl#canActivate}): convoke and improvise tap
+     * permanents another mana ability's cost could use too. Delve does not: what it exiles is gone.
+     */
+    default boolean limitsManaAbilities() {
+        return useOnActivationManaAbilityStep() == ActivationManaAbilityStep.AFTER;
+    }
 }
