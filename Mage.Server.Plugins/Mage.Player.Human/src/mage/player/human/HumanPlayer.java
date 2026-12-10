@@ -5,6 +5,7 @@ import mage.MageObject;
 import mage.abilities.*;
 import mage.abilities.costs.common.SacrificeSourceCost;
 import mage.abilities.costs.common.TapSourceCost;
+import mage.abilities.costs.mana.ActivationManaAbilityStep;
 import mage.abilities.costs.mana.ManaCost;
 import mage.abilities.costs.mana.ManaCostsImpl;
 import mage.abilities.effects.Effects;
@@ -1839,28 +1840,22 @@ public class HumanPlayer extends PlayerImpl {
             return;
         }
 
-        // GUI: for user's information only - check if mana abilities allows to use here (getUseableManaAbilities already filter it)
-        // Reason: when you use special mana ability then normal mana abilities will be restricted to pay. Users
-        // can't see lands as playable and must know the reason (if they click on land then they get that message)
-        if (abilityToCast.getAbilityType() == AbilityType.SPELL) {
-            Spell spell = game.getStack().getSpell(abilityToCast.getSourceId());
-            boolean haveManaAbilities = object.getAbilities().stream().anyMatch(ManaAbility.class::isInstance);
-            if (spell != null && !spell.isResolving() && haveManaAbilities) {
-                switch (spell.getCurrentActivatingManaAbilitiesStep()) {
-                    // if you used special mana ability like convoke then normal mana abilities will be restricted to use, see Convoke for details
-                    case BEFORE:
-                    case NORMAL:
-                        break;
-                    case AFTER:
-                        game.informPlayer(this, "You can no longer use activated mana abilities to pay for the current spell (special mana pay already used). Cancel and recast the spell to activate mana abilities first.");
-                        return;
-                }
-            }
-        }
-
         Zone zone = game.getState().getZone(object.getId());
         if (zone != null) {
             Map<UUID, ActivatedManaAbilityImpl> useableAbilities = getUseableManaAbilities(object, zone, game);
+
+            // GUI: for user's information only - getUseableManaAbilities already filters it.
+            // After convoke or improvise only the mana abilities that just tap (or pay life) can pay for the spell
+            // (ActivatedManaAbilityImpl.canActivate), so a click on a Signet or a sacrifice source says why.
+            if (useableAbilities.isEmpty() && abilityToCast.getAbilityType() == AbilityType.SPELL) {
+                Spell spell = game.getStack().getSpell(abilityToCast.getSourceId());
+                boolean haveManaAbilities = object.getAbilities().stream().anyMatch(ManaAbility.class::isInstance);
+                if (spell != null && !spell.isResolving() && haveManaAbilities
+                        && spell.getCurrentActivatingManaAbilitiesStep() == ActivationManaAbilityStep.AFTER) {
+                    game.informPlayer(this, "After convoke or improvise, only mana abilities that just tap can pay for the current spell. Cancel and recast the spell to activate this one first.");
+                    return;
+                }
+            }
             if (!useableAbilities.isEmpty()) {
                 // Added to ensure that mana is not being autopaid for spells that care about the color of mana being paid
                 // See https://github.com/magefree/mage/issues/9070

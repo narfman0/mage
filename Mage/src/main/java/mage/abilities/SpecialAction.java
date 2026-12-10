@@ -49,6 +49,14 @@ public abstract class SpecialAction extends ActivatedAbilityImpl {
         return manaAbility != null && manaAbility.useOnActivationManaAbilityStep() == ActivationManaAbilityStep.AFTER;
     }
 
+    /**
+     * Whether, once used, only the mana abilities that just tap their source (or pay life) can still pay for the
+     * spell (convoke, improvise; not delve). See {@link AlternateManaPaymentAbility#limitsManaAbilities}.
+     */
+    public boolean limitsManaAbilities() {
+        return manaAbility != null && manaAbility.limitsManaAbilities();
+    }
+
     public ManaOptions getManaOptions(Ability source, Game game, ManaCost unpaid) {
         if (manaAbility != null) {
             return manaAbility.getManaOptions(source, game, unpaid);
