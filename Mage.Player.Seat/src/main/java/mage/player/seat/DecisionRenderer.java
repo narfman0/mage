@@ -987,15 +987,20 @@ public final class DecisionRenderer {
         }
         int before = choices.size();
         specialActions(choices, backing, game, player.getId(), true);
-        if (choices.size() > before) {
-            // The engine's order (ActivatedManaAbilityImpl.canActivate): once a
-            // special payment has been used on a spell, no mana ability may pay
-            // for it — so sources go first, the special action pays what is left.
-            List<String> names = new ArrayList<>();
-            for (int i = before; i < choices.size(); i++) {
-                names.add(String.valueOf(choices.get(i).get("name")));
+        // Any order pays (fullpod #106): lands tap before or after a special
+        // payment. Convoke and improvise leave only the sources that just tap
+        // (or pay life) once used (ActivatedManaAbilityImpl.canActivate), so
+        // the prompt says so for those; delve leaves every source.
+        List<String> limiting = new ArrayList<>();
+        int at = before;
+        for (mage.abilities.SpecialAction action : game.getState().getSpecialActions().getControlledBy(player.getId(), true).values()) {
+            if (at < choices.size() && action.limitsManaAbilities()) {
+                limiting.add(String.valueOf(choices.get(at).get("name")));
             }
-            r.put("note", "Tap sources first; " + String.join(" / ", names) + " pays what is left — once used, lands can't pay for this spell.");
+            at++;
+        }
+        if (!limiting.isEmpty()) {
+            r.put("note", "Once " + String.join(" / ", limiting) + " is used, only sources that just tap can pay the rest (no Signets or sacrifices).");
         }
         if (!choices.isEmpty()) {
             r.put("response_type", "select");
