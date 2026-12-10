@@ -332,6 +332,33 @@ public class ConvokeTest extends CardTestPlayerBaseWithAIHelps {
     }
 
     @Test
+    public void test_Other_LandsPayAfterConvoke() {
+        // fullpod #106: costs are paid in any order (CR 601.2h); a mana ability that only taps its source could have
+        // been activated first, so it still pays after a convoke
+        // {2}{R}{R}, Convoke
+        addCard(Zone.HAND, playerA, "Stoke the Flames", 1);
+        addCard(Zone.BATTLEFIELD, playerA, "Mountain", 2);
+        addCard(Zone.BATTLEFIELD, playerA, "Goblin Racketeer", 2); // convoke pay
+
+        disableManaAutoPayment(playerA);
+        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Stoke the Flames", playerB);
+        setChoice(playerA, "Convoke");
+        addTarget(playerA, "Goblin Racketeer^Goblin Racketeer"); // pay {R}{R}
+        for (int i = 0; i < 2; i++) {
+            setChoice(playerA, "{T}: Add {R}"); // a Mountain after the convoke
+            setChoice(playerA, "Red"); // spend it
+        }
+
+        setStrictChooseMode(true);
+        setStopAt(1, PhaseStep.END_TURN);
+        execute();
+
+        assertLife(playerB, 20 - 4);
+        assertTappedCount("Mountain", true, 2);
+        assertTappedCount("Goblin Racketeer", true, 2);
+    }
+
+    @Test
     public void test_Other_CantUseConvokeBeforeManaAbilities() {
         // https://github.com/magefree/mage/issues/768
         // Mana abilities come before convoke, so a Scion tapped for convoke can't then be sacrificed for mana.

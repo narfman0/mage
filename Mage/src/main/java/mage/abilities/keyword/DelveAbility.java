@@ -92,6 +92,11 @@ public class DelveAbility extends SimpleStaticAbility implements AlternateManaPa
     }
 
     @Override
+    public boolean limitsManaAbilities() {
+        return false;
+    }
+
+    @Override
     public void addSpecialAction(Ability source, Game game) {
         Player controller = game.getPlayer(source.getControllerId());
         int unpaidGeneric = ManaUtil.getUnpaidGeneric(ManaUtil.getCastingCost(game, source));
@@ -180,8 +185,8 @@ class DelveEffect extends OneShotEffect {
                     delvedCards.addAll(toDelve);
                 }
 
-                // can't use mana abilities after that (delve cost must be payed after mana abilities only)
-                spell.setCurrentActivatingManaAbilitiesStep(ActivationManaAbilityStep.AFTER);
+                // Mana abilities may still pay after a delve: an exiled card can't also be used by one, so tapping
+                // lands now is what tapping them first would have been (the order of CR 601.2g-h).
             }
             return true;
         }
