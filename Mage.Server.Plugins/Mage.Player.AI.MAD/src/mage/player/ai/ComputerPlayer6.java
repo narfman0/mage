@@ -238,7 +238,7 @@ public class ComputerPlayer6 extends ComputerPlayer {
         if (depth <= 0
                 || SimulationNode2.nodeCount > maxNodes
                 || game.checkIfGameIsOver()) {
-            val = GameStateEvaluator2.evaluate(playerId, game).getTotalScore();
+            val = scoreLeaf(node, game);
             if (logger.isTraceEnabled()) {
                 StringBuilder sb = new StringBuilder("Add Actions -- reached end state  <").append(val).append('>');
                 SimulationNode2 logNode = node;
@@ -317,6 +317,54 @@ public class ComputerPlayer6 extends ComputerPlayer {
         logger.trace("returning -- score: " + val + " depth:" + depth + " step:" + game.getTurnStepType() + " for player:" + game.getPlayer(node.getPlayerId()).getName());
         return val;
 
+    }
+
+    /** At most this many stack objects are resolved to score one leaf (scoreLeaf). */
+    protected static final int LEAF_MAX_RESOLUTIONS = 20;
+
+    /**
+     * The score of a leaf: what happens if nobody does anything more. A ply is one
+     * priority decision and each stack object costs one to resolve, so a leaf at the
+     * horizon can still have objects on the stack. Scored as it stood, anything the CPU
+     * added to the stack pushed what lay under it past the horizon, unseen: Nezahal,
+     * Primal Tide's "discard three cards: exile it" was activated in response to an
+     * opponent's creature spell with nothing aimed at it, because the activation's own
+     * Waste Not triggers used the plies and the creature spell was never seen resolving
+     * -- and again, to bury its own first activation (fullpod #107). The leaf is scored
+     * on a copy with the rest of the stack resolved, everyone passing: no new actions,
+     * no branching. A trigger that needs a choice is dropped there, as it is at the
+     * horizon. Each resolution counts as a node, and a timed-out think stops resolving.
+     */
+    protected int scoreLeaf(SimulationNode2 node, Game game) {
+        if (game.getStack().isEmpty() || game.checkIfGameIsOver()) {
+            return GameStateEvaluator2.evaluate(playerId, game).getTotalScore();
+        }
+        Game sim = game.createSimulationForAI();
+        // a node of its own (not a child of the tree): a trigger with options finds it
+        // as its parent in SimulatedPlayer2.triggerAbility, and at depth 1 is dropped
+        new SimulationNode2(node, sim, 1, playerId);
+        for (int i = 0; i < LEAF_MAX_RESOLUTIONS && !sim.getStack().isEmpty(); i++) {
+            if (!COMPUTER_DISABLE_TIMEOUT_IN_GAME_SIMULATIONS && Thread.currentThread().isInterrupted()) {
+                break;
+            }
+            if (SimulationNode2.nodeCount >= MAX_SIMULATED_NODES_PER_ERROR) {
+                break;
+            }
+            StackObject stackObject = sim.getStack().getFirstOrNull();
+            stackObject.resolve(sim);
+            if (stackObject instanceof StackAbility) {
+                sim.getStack().remove(stackObject, sim);
+            }
+            sim.applyEffects();
+            sim.getPlayers().resetPassed();
+            sim.getPlayerList().setCurrent(sim.getActivePlayerId());
+            SimulationNode2.nodeCount++;
+            if (sim.checkIfGameIsOver()) {
+                break;
+            }
+            sim.checkStateAndTriggered();
+        }
+        return GameStateEvaluator2.evaluate(playerId, sim).getTotalScore();
     }
 
     protected boolean getNextAction(Game game) {
