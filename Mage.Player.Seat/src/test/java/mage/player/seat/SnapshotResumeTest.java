@@ -492,6 +492,81 @@ public class SnapshotResumeTest {
         h2.end();
     }
 
+    /** The untapped mana source a priority window offers, if it offers one. */
+    private static Map<String, Object> manaSource(Map<String, Object> d) {
+        if (!"GAME_SELECT".equals(d.get("action_type")) || d.get("combat_phase") != null || !"select".equals(d.get("response_type"))) {
+            return null;
+        }
+        return ScriptedSeat.choices(d).stream().filter(c -> "mana".equals(c.get("action"))).findFirst().orElse(null);
+    }
+
+    /**
+     * A resumed game still resolves a triggered mana ability. XMage 1.4.64
+     * queues them in a transient collection on GameImpl (its draw for a
+     * loop of mandatory mana triggers); a game read from a file has null
+     * there unless GameImpl.readObject rebuilds it, and the first land tapped
+     * under a Mana Flare then throws on the game thread.
+     */
+    @Test(timeout = 300_000)
+    public void aResumedGameResolvesATriggeredManaAbility() throws Exception {
+        Path logDir = Files.createTempDirectory("snap-mana");
+        List<GameHost.SeatSpec> seats = List.of(new GameHost.SeatSpec("You", "seat", BEARS, 0), new GameHost.SeatSpec("CPU", "cpu", BEARS, 6));
+        GameHost host = new GameHost(new GameHost.Config("snap-mana", "duel", 7L, logDir.toString(), seats,
+                true, null, 0, 0, "host", null, true));
+        host.setSnapshotIntervalMs(0);
+        ScriptedSeat script = new ScriptedSeat();
+        host.start();
+        boolean flare = false;
+        Map<String, Object> paused = null;
+        for (int i = 0; i < 400 && paused == null; i++) {
+            Map<String, Object> d = host.awaitDecision("You", 120_000);
+            Assert.assertNull("engine error", d.get("error"));
+            Assert.assertTrue("decision expected: " + d, Boolean.TRUE.equals(d.get("action_pending")));
+            if (!flare && "GAME_ASK".equals(d.get("action_type")) && String.valueOf(d.get("message")).toLowerCase().contains("mulligan")) {
+                // On the battlefield before the first turn, so every snapshot holds it.
+                UUID you = host.game().getPlayers().values().stream().filter(p -> "You".equals(p.getName())).findFirst().orElseThrow().getId();
+                host.game().cheat(you, List.of(), List.of(),
+                        List.of(new mage.game.PutToBattlefieldInfo(Fixture.card("Mana Flare"), false)), List.of(), List.of(), List.of());
+                flare = true;
+            } else if (flare && manaSource(d) != null) {
+                // Turn 1, the land played: a Forest to tap (and Grizzly Bears lit, on its two mana).
+                paused = d;
+                break;
+            }
+            Map<String, Object> a = host.chooseAction("You", script.answer(d));
+            Assert.assertTrue("answer rejected: " + a + " for " + d, Boolean.TRUE.equals(a.get("success")));
+        }
+        Assert.assertNotNull("a priority window with a land to tap", paused);
+        int seq = host.game().getGameSeq();
+        Map<String, Object> status = awaitSnapshot(host, seq);
+        Assert.assertNull("snapshot error: " + status, status.get("error"));
+        Assert.assertEquals("snapshot of the open question", seq, status.get("seq"));
+        host.end();
+
+        Path logDir2 = Files.createTempDirectory("snap-mana-b");
+        GameHost h2 = new GameHost(new GameHost.Config("snap-mana", "duel", 7L, logDir2.toString(), seats,
+                true, null, 0, 0, "host", logDir.resolve(Snapshot.FILE).toString(), true));
+        try {
+            Assert.assertTrue(h2.resumed());
+            h2.start();
+            Map<String, Object> again = h2.awaitDecision("You", 60_000);
+            Assert.assertNull("engine error", again.get("error"));
+            Assert.assertEquals(paused.get("context"), again.get("context"));
+            Map<String, Object> land = manaSource(again);
+            Assert.assertNotNull("the land is still a mana source: " + again.get("choices"), land);
+            Map<String, Object> a = h2.chooseAction("You", Map.of("choice", String.valueOf(land.get("index"))));
+            Assert.assertTrue("answer rejected: " + a, Boolean.TRUE.equals(a.get("success")));
+            Map<String, Object> after = h2.awaitDecision("You", 60_000);
+            Assert.assertNull("the engine died: " + after, after.get("engine_died"));
+            Assert.assertNull("engine error: " + after, after.get("error"));
+            Assert.assertTrue("a question after the tap: " + after, Boolean.TRUE.equals(after.get("action_pending")));
+            Assert.assertEquals("the Forest's mana and Mana Flare's: " + GameHostTest.board(after),
+                    Map.of("G", 2), GameHostTest.board(after).get("mana_pool"));
+        } finally {
+            h2.end();
+        }
+    }
+
     @Test(timeout = 300_000)
     public void aSeatCannotBecomeTheCpuAndEverySeatMustBeNamedOnce() throws Exception {
         Path logDir = Files.createTempDirectory("snap-e");
