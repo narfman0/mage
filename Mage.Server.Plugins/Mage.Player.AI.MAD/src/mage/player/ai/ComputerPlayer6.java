@@ -591,11 +591,18 @@ public class ComputerPlayer6 extends ComputerPlayer {
         SimulatedPlayer2 currentPlayer = (SimulatedPlayer2) game.getPlayer(game.getPlayerList().get());
         SimulationNode2 bestNode = null;
         boolean bestPaysAResource = false; // the root's best so far gave up a card, a permanent or life (paysAResource)
+        Integer bestLookScore = null; // the quick look of the root's best so far (quickLooks)
         List<Ability> allActions = currentPlayer.simulatePriority(game);
         optimize(game, allActions);
         if (depth == maxDepth) {
             scorePassFirst(allActions);
         }
+        // the root's quick look at every action, before any subtree is searched (quickLooks)
+        List<QuickLook> looks = depth == maxDepth && currentPlayer.getId().equals(playerId)
+                ? quickLooks(node, game, allActions)
+                : null;
+        int searched = 0; // the root's actions before this index have been searched
+        boolean cutShort = false; // the root's search stopped before its last action
         int startedScore = GameStateEvaluator2.evaluate(this.getId(), node.getGame()).getTotalScore();
         if (logger.isInfoEnabled()
                 && !allActions.isEmpty()
@@ -616,8 +623,13 @@ public class ComputerPlayer6 extends ComputerPlayer {
         int bestValSubNodes = Integer.MIN_VALUE;
         for (Ability action : allActions) {
             actionNumber++;
+            searched = actionNumber - 1;
+            if (looks != null) {
+                installRootChoice(node, looks, searched, bestNode);
+            }
             if (!COMPUTER_DISABLE_TIMEOUT_IN_GAME_SIMULATIONS && Thread.currentThread().isInterrupted()) {
                 logger.info("Sim Prio [" + depth + "] -- interrupted");
+                cutShort = true;
                 break;
             }
             Game sim = game.createSimulationForAI();
@@ -767,13 +779,23 @@ public class ComputerPlayer6 extends ComputerPlayer {
                     if (paysAResource) {
                         finalScore = finalScore - PASSIVITY_PENALTY;
                     }
+                    // A tie at the CPU's root goes to the better quick look (quickLooks), and
+                    // only equal looks flip a coin: the actions are searched best look first,
+                    // and a coin flip at each tie favoured the last of them, the worst look.
+                    Integer lookScore = looks != null && actionNumber <= looks.size()
+                            ? looks.get(actionNumber - 1).score
+                            : null;
                     if (finalScore > alpha
                             || (depth == maxDepth
                             && finalScore == alpha
                             && !paysAResource
-                            && (bestPaysAResource || RandomUtil.nextBoolean()))) { // Adding random for equal value to get change sometimes
+                            && (bestPaysAResource
+                            || (lookScore == null || bestLookScore == null
+                            ? RandomUtil.nextBoolean() // Adding random for equal value to get change sometimes
+                            : lookScore > bestLookScore || (lookScore.equals(bestLookScore) && RandomUtil.nextBoolean()))))) {
                         alpha = finalScore;
                         bestPaysAResource = paysAResource;
+                        bestLookScore = lookScore;
                         bestNode = newNode;
                         bestNode.setScore(finalScore);
                         if (!newNode.getChildren().isEmpty()) {
@@ -781,8 +803,8 @@ public class ComputerPlayer6 extends ComputerPlayer {
                             bestNode.setCombat(newNode.getChildren().get(0).getCombat());
                         }
 
-                        // keep only best node
-                        if (depth == maxDepth) {
+                        // keep only best node (the CPU's root: installRootChoice)
+                        if (depth == maxDepth && looks == null) {
                             logger.info("Sim Prio [" + depth + "] -* BEST actions chain so far: <final score " + bestNode.getScore() + ">");
                             node.children.clear();
                             node.children.add(bestNode);
@@ -819,6 +841,8 @@ public class ComputerPlayer6 extends ComputerPlayer {
                 }
                 if (SimulationNode2.nodeCount > maxNodes) {
                     logger.debug("Sim Prio -- reached end-state");
+                    searched = actionNumber;
+                    cutShort = actionNumber < allActions.size();
                     break;
                 }
             }
@@ -828,7 +852,9 @@ public class ComputerPlayer6 extends ComputerPlayer {
             // TODO: buggy? Why it ended with depth limit 6 on one Pass action?!
             logger.info("Sim Prio [" + depth + "] ## Ended due max actions chain depth limit (" + maxDepth + ") -- Nodes calculated: " + SimulationNode2.nodeCount);
         }
-        if (bestNode != null) {
+        if (looks != null) {
+            installRootChoice(node, looks, cutShort ? searched : looks.size(), bestNode);
+        } else if (bestNode != null) {
             node.children.clear();
             node.children.add(bestNode);
             node.setScore(bestNode.getScore());
@@ -1320,6 +1346,128 @@ public class ComputerPlayer6 extends ComputerPlayer {
                 allActions.add(0, allActions.remove(i));
                 return;
             }
+        }
+    }
+
+    /** The root's quick look at one of its actions (quickLooks). */
+    protected static final class QuickLook {
+        final SimulationNode2 node;
+        final int score;
+
+        QuickLook(SimulationNode2 node, int score) {
+            this.node = node;
+            this.score = score;
+        }
+    }
+
+    /**
+     * The root's quick look: every action is taken on a copy of the game and scored as a
+     * leaf (scoreLeaf: the stack resolved with everyone passing), before any subtree is
+     * searched. An action paying a resource (paysAResource) carries the passivity
+     * penalty here too. The actions are then searched in that order, the pass first
+     * (scorePassFirst), the rest best first; an action whose look failed keeps its place
+     * after them. The pass's own subtree could use the whole think on a big board, and an
+     * action the search never reached was never weighed: the CPU let an opponent destroy
+     * its untapped Homeward Path while that opponent controlled its Avacyn, Angel of
+     * Hope, every think timed out on 69 permanents (fullpod #139). installRootChoice
+     * decides between what was searched and what was only looked at.
+     */
+    protected List<QuickLook> quickLooks(SimulationNode2 node, Game game, List<Ability> allActions) {
+        List<QuickLook> looks = new ArrayList<>();
+        List<Ability> looked = new ArrayList<>();
+        List<Ability> notLooked = new ArrayList<>();
+        for (Ability action : allActions) {
+            if ((!COMPUTER_DISABLE_TIMEOUT_IN_GAME_SIMULATIONS && Thread.currentThread().isInterrupted())
+                    || SimulationNode2.nodeCount >= MAX_SIMULATED_NODES_PER_ERROR
+                    || action instanceof StaticAbility) {
+                notLooked.add(action);
+                continue;
+            }
+            Game sim = game.createSimulationForAI();
+            if (!sim.getPlayer(playerId).activateAbility((ActivatedAbility) action.copy(), sim)) {
+                notLooked.add(action);
+                continue;
+            }
+            sim.applyEffects();
+            if (!sim.checkIfGameIsOver()
+                    && (action.isUsesStack() || action instanceof PassAbility)) {
+                // as the search does: the opponents pass before the stack resolves
+                UUID nextPlayerId = sim.getPlayerList().get();
+                do {
+                    sim.getPlayer(nextPlayerId).pass(game);
+                    nextPlayerId = sim.getPlayerList().getNext();
+                } while (!Objects.equals(nextPlayerId, this.getId()));
+            }
+            // depth 1, as in scoreLeaf: a trigger that needs a choice is dropped, no branching
+            SimulationNode2 lookNode = new SimulationNode2(node, sim, action, 1, playerId);
+            sim.checkStateAndTriggered();
+            int score = scoreLeaf(lookNode, sim);
+            if (paysAResource(action)) {
+                score -= PASSIVITY_PENALTY;
+            }
+            lookNode.setScore(score);
+            looks.add(new QuickLook(lookNode, score));
+            looked.add(action);
+        }
+        // a stable sort: the pass first, then the best look first
+        List<Integer> order = new ArrayList<>();
+        for (int i = 0; i < looks.size(); i++) {
+            order.add(i);
+        }
+        order.sort((a, b) -> {
+            boolean passA = looked.get(a) instanceof PassAbility;
+            boolean passB = looked.get(b) instanceof PassAbility;
+            if (passA != passB) {
+                return passA ? -1 : 1;
+            }
+            return Integer.compare(looks.get(b).score, looks.get(a).score);
+        });
+        List<QuickLook> sortedLooks = new ArrayList<>();
+        allActions.clear();
+        for (int i : order) {
+            sortedLooks.add(looks.get(i));
+            allActions.add(looked.get(i));
+        }
+        allActions.addAll(notLooked);
+        if (logger.isInfoEnabled()) {
+            for (QuickLook look : sortedLooks) {
+                logger.info("Sim Prio quick look <" + look.score + "> (" + look.node.getAbilities() + ')');
+            }
+        }
+        return sortedLooks;
+    }
+
+    /**
+     * What the root plays if its search stops now: the best action searched so far
+     * (bestNode), unless an action not searched yet looked better (quickLooks) than every
+     * action that was. The search knows more than a look, so a look beats only looks:
+     * once an action's subtree has been searched, a look no better than its own look
+     * never displaces the result. Before anything is searched it is the best look, the
+     * pass on a tie. Installed before each action is searched, because a timed-out think
+     * is read the moment it times out (ComputerPlayer7.calculateActions).
+     */
+    protected static void installRootChoice(SimulationNode2 root, List<QuickLook> looks, int searched, SimulationNode2 bestNode) {
+        boolean anySearched = false;
+        int bestSearchedLook = Integer.MIN_VALUE;
+        for (int i = 0; i < Math.min(searched, looks.size()); i++) {
+            anySearched = true;
+            bestSearchedLook = Math.max(bestSearchedLook, looks.get(i).score);
+        }
+        QuickLook bestUnsearched = null;
+        for (int i = searched; i < looks.size(); i++) {
+            if (bestUnsearched == null || looks.get(i).score > bestUnsearched.score) {
+                bestUnsearched = looks.get(i);
+            }
+        }
+        SimulationNode2 choice = bestNode;
+        if (bestUnsearched != null
+                && (!anySearched || bestUnsearched.score > bestSearchedLook)) {
+            choice = bestUnsearched.node;
+        }
+        root.children.clear();
+        if (choice != null) {
+            root.children.add(choice);
+            root.setScore(choice.getScore());
         }
     }
 
