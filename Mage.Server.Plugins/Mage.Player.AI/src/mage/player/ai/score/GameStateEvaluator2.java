@@ -24,6 +24,18 @@ public final class GameStateEvaluator2 {
 
     public static final int HAND_CARD_SCORE = 5;
 
+    /**
+     * The player's own library running out. Below LOW_LIBRARY_CARDS every missing
+     * card costs LOW_LIBRARY_CARD_SCORE, and an empty library EMPTY_LIBRARY_SCORE:
+     * its next draw loses the game, a draw the search's horizon never reaches. Without
+     * it an optional draw (a hand card, 5) beat a pass at any library size, and the
+     * CPU drew itself out with Thrasios, Triton Hero, then lost to its draw (fullpod
+     * #137). The opponents' libraries are not scored: milling them is unchanged.
+     */
+    public static final int LOW_LIBRARY_CARDS = 3;
+    public static final int LOW_LIBRARY_CARD_SCORE = 1000;
+    public static final int EMPTY_LIBRARY_SCORE = -20000;
+
     public static PlayerEvaluateScore evaluate(UUID playerId, Game game) {
         return evaluate(playerId, game, true);
     }
@@ -112,17 +124,32 @@ public final class GameStateEvaluator2 {
         int playerHandScore = player.getHand().size() * HAND_CARD_SCORE;
         int opponentHandScore = opponent.getHand().size() * HAND_CARD_SCORE;
 
+        int playerLibraryScore = getLibraryScore(player.getLibrary().size());
+
         int score = (playerLifeScore - opponentLifeScore)
                 + (playerPermanentsScore - opponentPermanentsScore)
-                + (playerHandScore - opponentHandScore);
+                + (playerHandScore - opponentHandScore)
+                + playerLibraryScore;
         logger.debug(score
                 + " total Score (life:" + (playerLifeScore - opponentLifeScore)
                 + " permanents:" + (playerPermanentsScore - opponentPermanentsScore)
-                + " hand:" + (playerHandScore - opponentHandScore) + ')');
+                + " hand:" + (playerHandScore - opponentHandScore)
+                + " library:" + playerLibraryScore + ')');
         return new PlayerEvaluateScore(
                 playerId,
-                playerLifeScore, playerHandScore, playerPermanentsScore,
+                playerLifeScore, playerHandScore, playerPermanentsScore, playerLibraryScore,
                 opponentLifeScore, opponentHandScore, opponentPermanentsScore);
+    }
+
+    /** What the player's own library of this size costs it (LOW_LIBRARY_CARDS): 0 for a healthy one. */
+    public static int getLibraryScore(int librarySize) {
+        if (librarySize <= 0) {
+            return EMPTY_LIBRARY_SCORE;
+        }
+        if (librarySize < LOW_LIBRARY_CARDS) {
+            return -(LOW_LIBRARY_CARDS - librarySize) * LOW_LIBRARY_CARD_SCORE;
+        }
+        return 0;
     }
 
     public static int evaluatePermanent(Permanent permanent, Game game, boolean useCombatPermanentScore) {
@@ -155,6 +182,7 @@ public final class GameStateEvaluator2 {
         private int playerLifeScore = 0;
         private int playerHandScore = 0;
         private int playerPermanentsScore = 0;
+        private int playerLibraryScore = 0;
 
         private int opponentLifeScore = 0;
         private int opponentHandScore = 0;
@@ -168,9 +196,10 @@ public final class GameStateEvaluator2 {
         }
 
         public PlayerEvaluateScore(UUID playerId,
-                                   int playerLifeScore, int playerHandScore, int playerPermanentsScore,
+                                   int playerLifeScore, int playerHandScore, int playerPermanentsScore, int playerLibraryScore,
                                    int opponentLifeScore, int opponentHandScore, int opponentPermanentsScore) {
             this.playerId = playerId;
+            this.playerLibraryScore = playerLibraryScore;
             this.playerLifeScore = playerLifeScore;
             this.playerHandScore = playerHandScore;
             this.playerPermanentsScore = playerPermanentsScore;
@@ -184,7 +213,7 @@ public final class GameStateEvaluator2 {
         }
 
         public int getPlayerScore() {
-            return playerLifeScore + playerHandScore + playerPermanentsScore;
+            return playerLifeScore + playerHandScore + playerPermanentsScore + playerLibraryScore;
         }
 
         public int getOpponentScore() {
@@ -214,13 +243,15 @@ public final class GameStateEvaluator2 {
         public String getPlayerInfoFull() {
             return "Life:" + playerLifeScore
                     + ", Hand:" + playerHandScore
-                    + ", Perm:" + playerPermanentsScore;
+                    + ", Perm:" + playerPermanentsScore
+                    + ", Library:" + playerLibraryScore;
         }
 
         public String getPlayerInfoShort() {
             return "L:" + playerLifeScore
                     + ",H:" + playerHandScore
-                    + ",P:" + playerPermanentsScore;
+                    + ",P:" + playerPermanentsScore
+                    + ",Lib:" + playerLibraryScore;
         }
 
         public String getOpponentInfoFull() {
